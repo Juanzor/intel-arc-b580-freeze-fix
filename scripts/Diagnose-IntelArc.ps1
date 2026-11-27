@@ -1,13 +1,12 @@
 # ==============================================================================
-# Diagnose-IntelArc.ps1 (v2.0)
-# Read-only diagnostic tool to check if a Windows PC is vulnerable to the
-# Intel Arc B580 / Battlemage Startup Freeze, Code 43 (Event ID 1011),
-# Windows 11 24H2 Per-Device DMA Remapping, pci.sys GUID D3Cold, and IGCL Deadlock.
+# Diagnose-IntelArc.ps1 (v3.0)
+# Read-only diagnostic tool to audit Intel Arc B580 / B570 / Alchemist PCIe,
+# Windows 11 24H2 DMA Management, pci.sys GUID D3Cold, TDR, and IGS status.
 # ==============================================================================
 $ErrorActionPreference = "SilentlyContinue"
 
 Write-Host "==================================================================" -ForegroundColor Cyan
-Write-Host "  INTEL ARC B580 / BATTLEMAGE STARTUP FREEZE DIAGNOSTIC v2.0" -ForegroundColor Cyan
+Write-Host "  INTEL ARC B580 / BATTLEMAGE STARTUP FREEZE DIAGNOSTIC v3.0" -ForegroundColor Cyan
 Write-Host "==================================================================" -ForegroundColor Cyan
 
 # 1. GPU Status
@@ -20,17 +19,17 @@ foreach ($g in $gpu) {
     Write-Host "  Video Mode    : $($g.CurrentHorizontalResolution)x$($g.CurrentVerticalResolution) @ $($g.CurrentRefreshRate)Hz"
 }
 
-# 2. Stage 1 Vulnerability Check (VBS, DMA Management, pci.sys GUID D3Cold/ASPM, TDR)
-Write-Host "`n[2] Stage 1 Vulnerability Check (Boot Code 43 / Event ID 1011):" -ForegroundColor Yellow
-$dg = Get-ItemProperty "HKLM:\SYSTEM\CurrentControlSet\Control\DeviceGuard"
-$lsa = Get-ItemProperty "HKLM:\SYSTEM\CurrentControlSet\Control\Lsa"
+# 2. Surgical Stage 1 Check (Fast Startup, PCIe GUID D3Cold/ASPM, Scoped DMA, TDR)
+Write-Host "`n[2] Stage 1 Surgical PCIe/Power Check (Zero OS Security Downgrades):" -ForegroundColor Yellow
+$pwr  = Get-ItemProperty "HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Power"
+$dg   = Get-ItemProperty "HKLM:\SYSTEM\CurrentControlSet\Control\DeviceGuard"
 $igfx = Get-ItemProperty "HKLM:\SYSTEM\CurrentControlSet\Services\igfxnd\Parameters"
-$gfx = Get-ItemProperty "HKLM:\SYSTEM\CurrentControlSet\Control\GraphicsDrivers"
+$gfx  = Get-ItemProperty "HKLM:\SYSTEM\CurrentControlSet\Control\GraphicsDrivers"
 
-Write-Host "  VBS (EnableVirtualizationBasedSecurity) : $(if ($dg.EnableVirtualizationBasedSecurity -eq 0) { 'SAFE (0)' } else { "VULNERABLE ($($dg.EnableVirtualizationBasedSecurity))" })"
-Write-Host "  Credential Guard (LsaCfgFlagsDefault)   : $(if ($lsa.LsaCfgFlagsDefault -eq 0) { 'SAFE (0)' } else { "VULNERABLE ($($lsa.LsaCfgFlagsDefault))" })"
+Write-Host "  Fast Startup (HiberbootEnabled)         : $(if ($pwr.HiberbootEnabled -eq 0) { 'SAFE (0 - Disabled)' } else { "VULNERABLE ($($pwr.HiberbootEnabled))" })"
 Write-Host "  igfxnd Service DmaRemappingCompatible   : $(if ($igfx.DmaRemappingCompatible -eq 0) { 'SAFE (0)' } else { "VULNERABLE ($($igfx.DmaRemappingCompatible))" })"
 Write-Host "  dxgkrnl TDR Timeout (TdrDelay/DdiDelay) : $(if ($gfx.TdrDelay -ge 20) { "SAFE ($($gfx.TdrDelay)s)" } else { "VULNERABLE ($($gfx.TdrDelay)s)" })"
+Write-Host "  OS VBS Status (Informational Only)      : $($dg.EnableVirtualizationBasedSecurity) (v3.0 does NOT require disabling VBS)"
 
 $pciGuid = "e5b3b5ac-9725-4f78-963f-03dfb1d828c7"
 Get-ChildItem "HKLM:\SYSTEM\CurrentControlSet\Enum\PCI" | Where-Object { $_.PSChildName -match "VEN_8086&DEV_E2" } | ForEach-Object {
@@ -43,14 +42,14 @@ Get-ChildItem "HKLM:\SYSTEM\CurrentControlSet\Enum\PCI" | Where-Object { $_.PSCh
     }
 }
 
-# 3. Stage 2 Vulnerability Check (Services & PresentMon / IGS)
-Write-Host "`n[3] Stage 2 Vulnerability Check (Post-Login Kernel Deadlock):" -ForegroundColor Yellow
-foreach ($svcName in @("intelgraphicssoftwareservice", "PresentMonSharedService", "IntelGFXFWupdateTool", "IGSDSserviceDiscrete", "ESRV_SVC_QUEENCREEK")) {
+# 3. Stage 2 Check (Conditional IGS Service & Neutralized PresentMon/Overlay)
+Write-Host "`n[3] Stage 2 Protection Check (Post-Login Deadlock Prevention):" -ForegroundColor Yellow
+foreach ($svcName in @("intelgraphicssoftwareservice", "PresentMonSharedService", "IntelGFXFWupdateTool", "IGSDSserviceDiscrete")) {
     $s = Get-CimInstance Win32_Service -Filter "Name='$svcName'"
     Write-Host "  Service $svcName : $(if ($s) { "$($s.State) ($($s.StartMode))" } else { 'SAFE (Not installed)' })"
 }
 
-# 4. Historical Kernel-PnP Event ID 1011 & PnP Watchdog Event ID 902/903 Check
+# 4. Historical Kernel-PnP Event ID 1011 Check
 Write-Host "`n[4] Historical Kernel-PnP Event ID 1011 (Surprise Removal):" -ForegroundColor Yellow
 $events1011 = Get-WinEvent -FilterHashtable @{LogName='Microsoft-Windows-Kernel-PnP/Device Management'; Id=1011} -MaxEvents 10 -ErrorAction SilentlyContinue
 if ($events1011) {
